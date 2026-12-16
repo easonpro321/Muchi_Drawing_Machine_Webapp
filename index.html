@@ -318,6 +318,10 @@
       <div class="file"><input type="file" id="pathsFile" accept=".json,application/json"></div>
       <div class="label">— or an image (runs paths_from_image_v2 in-browser)</div>
       <div class="file"><input type="file" id="imgFile" accept="image/*"></div>
+      <div class="label">— or an AI image (<a href="../Muchi_Drawing_Machine/" target="_blank">make one</a>)</div>
+      <div class="row tight">
+        <select id="aiPick" style="flex:1"><option value="">Pick a saved AI image…</option></select>
+      </div>
       <div class="row tight">
         <label class="f">Source
           <select id="imgMode">
@@ -769,6 +773,29 @@ $('imgFile').addEventListener('change', e => {
   };
   im.onerror = () => { $('pInfo').textContent = 'Could not load that image.'; };
   im.src = URL.createObjectURL(f);
+});
+// AI images saved by the generator page (same site, so same localStorage)
+let aiList = [];
+function loadAiList() {
+  try { aiList = JSON.parse(localStorage.getItem('muchiGallery')) || []; } catch (e) { aiList = []; }
+  const sel = $('aiPick');
+  sel.length = 1;
+  aiList.forEach((it, i) => sel.add(new Option(it.prompt, i)));
+}
+loadAiList();
+window.addEventListener('storage', e => { if (e.key === 'muchiGallery') loadAiList(); });
+$('aiPick').addEventListener('change', e => {
+  const it = aiList[e.target.value];
+  if (!it) return;
+  const im = new Image();
+  im.onload = () => {
+    genImage = { im, name: it.prompt };
+    $('imgMode').value = 'lineart';
+    $('genBtn').disabled = false;
+    $('pInfo').textContent = `AI image "${it.prompt}": ${im.width}x${im.height} — press Generate paths.`;
+  };
+  im.onerror = () => { $('pInfo').textContent = 'Could not load that image.'; };
+  im.src = it.image;
 });
 $('genBtn').addEventListener('click', async () => {
   if (!genImage) return;
