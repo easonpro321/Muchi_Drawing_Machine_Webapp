@@ -1361,7 +1361,7 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 class StopSignal extends Error {}
 
 const CANFD_LENGTHS = [8, 12, 16, 20, 24, 32, 48, 64];
-const MAX_TORQUE_HW = 1.0, MAX_FEED_HW = 250.0, LEAD_LIMIT = 0.05, STEP_MS = 20;
+const MAX_TORQUE_HW = 1.0, MAX_FEED_HW = 250.0, LEAD_LIMIT = 0.01, STEP_MS = 20;
 
 function hexToBytes(h) {
   const out = [];
