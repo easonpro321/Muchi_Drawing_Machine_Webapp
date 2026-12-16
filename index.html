@@ -527,6 +527,32 @@ function buildMoves(polys) {
   }
   return moves;
 }
+// corner slow-down: feed factor (CORNER_MIN..1) that dips near sharp turns
+const CORNER_MIN = 0.25, CORNER_RAMP = 3.0;   // slowest factor; mm to get back to full feed
+function cornerSlowdown(segs, cum) {           // segs: [[x0, y0, x1, y1], ...]
+  const g = new Array(segs.length + 1).fill(1); // factor at each vertex (distance cum[k])
+  let px = 0, py = 0, pl = 0;                   // last non-zero direction
+  for (let k = 0; k < segs.length; k++) {
+    const vx = segs[k][2] - segs[k][0], vy = segs[k][3] - segs[k][1], vl = Math.hypot(vx, vy);
+    if (vl < 1e-6) continue;
+    if (pl > 0) {
+      const c = Math.max(-1, Math.min(1, (px * vx + py * vy) / (pl * vl)));
+      const turn = Math.acos(c) * 180 / Math.PI;
+      g[k] = turn <= 20 ? 1 : Math.max(CORNER_MIN, 1 - (turn - 20) / 70 * (1 - CORNER_MIN));
+    }
+    px = vx; py = vy; pl = vl;
+  }
+  return s => {
+    let lo = 0, hi = g.length - 1;               // first vertex at or after s
+    while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < s) lo = m + 1; else hi = m; }
+    let f = 1;
+    for (let k = lo; k < g.length && cum[k] - s < CORNER_RAMP; k++)
+      f = Math.min(f, g[k] + (cum[k] - s) / CORNER_RAMP);
+    for (let k = lo - 1; k >= 0 && s - cum[k] < CORNER_RAMP; k--)
+      f = Math.min(f, g[k] + (s - cum[k]) / CORNER_RAMP);
+    return Math.min(1, f);
+  };
+}
 function validateMoves(moves) {
   for (const mv of moves) {
     const len = Math.hypot(mv.b.x - mv.a.x, mv.b.y - mv.a.y);
@@ -568,7 +594,8 @@ function startJob(moves, label) {
   for (const mv of moves)
     cum.push(cum[cum.length - 1] + Math.hypot(mv.b.x - mv.a.x, mv.b.y - mv.a.y));
   const total = cum[cum.length - 1];
-  state.anim = { moves, cum, total, s: 0, label, startT: performance.now() };
+  const slow = cornerSlowdown(moves.map(mv => [mv.a.x, mv.a.y, mv.b.x, mv.b.y]), cum);
+  state.anim = { moves, cum, total, s: 0, label, startT: performance.now(), slow };
   setStatus('busy', label + ' — est ' + fmtTime(total / +$('feed').value));
 }
 function stopJob(msg) {
@@ -1776,6 +1803,7 @@ class ArmController {
     for (const mv of moves)
       cum.push(cum[cum.length - 1] + Math.hypot(mv[2] - mv[0], mv[3] - mv[1]));
     const total = cum[cum.length - 1];
+    const slow = cornerSlowdown(moves, cum);
     this.STATE.job = { active: true, pct: 0, msg: 'drawing' };
     this.stopReq = false;
 
@@ -1821,7 +1849,7 @@ class ArmController {
         if (err) throw new StopSignal(err);
         this.STATE.job = { active: true,
           pct: total > 1e-9 ? Math.round(100 * s / total) : 100, msg: 'drawing' };
-        if (lead < LEAD_LIMIT) s += feed * STEP_MS / 1000;  // feed-hold: never outrun the arm
+        if (lead < LEAD_LIMIT) s += feed * slow(s) * STEP_MS / 1000;  // feed-hold: never outrun the arm
         await sleep(STEP_MS);
       }
       this.STATE.job = { done: true, msg: 'Trace complete.' };
@@ -2190,8 +2218,8 @@ function tick(now) {
     if ($('realServo').checked)
       for (const id of [1, 2])
         lead = Math.max(lead, Math.abs(state.cmd[id] - state.act[id]));
-    if (lead < 0.05)
-      A.s = Math.min(A.total, A.s + (+$('feed').value) * dt);
+    if (lead < 0.01)
+      A.s = Math.min(A.total, A.s + (+$('feed').value) * A.slow(A.s) * dt);
     let i = A.moves.length - 1;
     for (let k = 0; k < A.moves.length; k++)
       if (A.s <= A.cum[k + 1]) { i = k; break; }
